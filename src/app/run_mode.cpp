@@ -5,6 +5,7 @@
 //                               (bentuk bukti foto yang nanti dikirim ke backend di bagian 2)
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -27,6 +28,41 @@ namespace FaceRuntime::App
 {
     namespace
     {
+        // Parameter percobaan dari variabel lingkungan (untuk replay berulang tanpa build ulang):
+        //   FACE_MIN_FACE_WIDTH  -> Config::minFaceWidth      (piksel, default 80)
+        //   FACE_TAU             -> Config::acceptSimilarity  (default 0.40)
+        //   FACE_RESULT_TAG      -> ditaruh di nama file hasil, misalnya "w60"
+        std::string Env(char const *name)
+        {
+            char *value = nullptr;
+            std::size_t length = 0;
+            if (_dupenv_s(&value, &length, name) != 0 || value == nullptr)
+            {
+                return {};
+            }
+            std::string text(value);
+            std::free(value);
+            return text;
+        }
+
+        Pipeline::Config ConfigFromEnvironment()
+        {
+            Pipeline::Config config;
+            if (auto v = Env("FACE_MIN_FACE_WIDTH"); !v.empty())
+                config.minFaceWidth = std::stof(v);
+            if (auto v = Env("FACE_TAU"); !v.empty())
+                config.acceptSimilarity = std::stof(v);
+            std::cout << "Config: minFaceWidth " << Common::Fixed(config.minFaceWidth, 0) << " px, tau "
+                      << Common::Fixed(config.acceptSimilarity, 2) << "\n";
+            return config;
+        }
+
+        std::string ResultTag()
+        {
+            const std::string tag = Common::SafeName(Env("FACE_RESULT_TAG"));
+            return tag == "tanpa-nama" ? std::string() : tag + "_";
+        }
+
         // Muat galeri dari data/enroll ke pipeline.
         void LoadGallery(Pipeline::FacePipeline &pipeline)
         {
@@ -129,11 +165,11 @@ namespace FaceRuntime::App
         {
             Capture::RawVideoSource source(gpu, video);
             std::cout << "\n=== Replay " << video.filename().string() << " (" << source.frameCount() << " frame)\n";
-            Pipeline::FacePipeline pipeline(gpu, source.size(), ModelDirectory());
+            Pipeline::FacePipeline pipeline(gpu, source.size(), ModelDirectory(), ConfigFromEnvironment());
             LoadGallery(pipeline);
             std::filesystem::create_directories(ResultDirectory());
             RunPipeline(source, pipeline,
-                        ResultDirectory() / (video.stem().string() + "_hasil_" + Common::FileStamp()), 0);
+                        ResultDirectory() / (video.stem().string() + "_hasil_" + ResultTag() + Common::FileStamp()), 0);
         }
     }
 
@@ -152,7 +188,7 @@ namespace FaceRuntime::App
     {
         Gpu::GpuContext gpu;
         Capture::CameraSource camera(gpu, CameraConfig{});
-        Pipeline::FacePipeline pipeline(gpu, camera.size(), ModelDirectory());
+        Pipeline::FacePipeline pipeline(gpu, camera.size(), ModelDirectory(), ConfigFromEnvironment());
         LoadGallery(pipeline);
         std::filesystem::create_directories(ResultDirectory());
         std::cout << "LIVE " << (seconds > 0 ? std::to_string(seconds) + " detik" : std::string("tanpa batas"))
