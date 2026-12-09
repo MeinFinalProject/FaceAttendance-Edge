@@ -66,6 +66,11 @@ namespace FaceRuntime::Pipeline
         Tracking::ByteTrackerConfig tracking; // high/low/new track threshold, match IoU, max lost frames
         Liveness::SprtConfig sprt;            // alpha, beta, c (llrClip)
         float acceptSimilarity = 0.40F;       // similarity threshold tau; yang dicocokkan = pemenang tertinggi di galeri
+
+        // Lebar wajah minimum (piksel) sebelum liveness dan pengenalan mengamati sebuah tracklet.
+        // Wajah yang lebih kecil tetap Pending dan tetap dilacak sampai mendekat. 0 = tanpa batas.
+        // 80 px dipilih dari replay tiga rekaman uji (data/analysis/ANALISIS_UJI_20261209.md).
+        float minFaceWidth = 80.0F;
     };
 
     struct FaceResult

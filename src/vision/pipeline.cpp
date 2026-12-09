@@ -88,9 +88,12 @@ namespace FaceRuntime::Pipeline
 
             if (tracklet.detectionIndex >= 0) // -1 = tracklet hanya diprediksi Kalman, tidak ada landmark frame ini
             {
-                observe(frame.nv12(),
-                        detections[static_cast<std::size_t>(tracklet.detectionIndex)].landmarks,
-                        verification);
+                auto const &detection = detections[static_cast<std::size_t>(tracklet.detectionIndex)];
+                // Wajah terlalu kecil (masih jauh): lewati frame ini, tracklet tetap menunggu sampai mendekat.
+                if (detection.box.width() >= config_.minFaceWidth)
+                {
+                    observe(frame.nv12(), detection.landmarks, verification);
+                }
             }
 
             FaceResult result;
