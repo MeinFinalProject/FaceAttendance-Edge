@@ -24,3 +24,8 @@ __pycache__/
 .*.tmp
 
 .vscode/
+
+# Konteks Claude Code (lokal) dan preview video
+CLAUDE.md
+*.mp4
+blueprint/

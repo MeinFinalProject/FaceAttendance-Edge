@@ -46,7 +46,7 @@ namespace FaceRuntime::Liveness
     {
         float alpha = 0.001F; // target spoof lolos          -> batas Live  = +6,9
         float beta = 0.0001F; // target wajah asli ditolak   -> batas Spoof = -9,2
-        float llrClip = 1.0F; // bukti maksimal satu frame
+        float llrClip = 2.0F; // bukti maksimal satu frame: Live paling cepat 4 frame, Spoof 5 frame (percobaan 13 Des)
     };
 
     enum class Verdict

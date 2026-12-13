@@ -193,14 +193,6 @@ namespace FaceRuntime::App
 
             RecordingInfo info;
             info.scenario = scenario;
-            info.nrps = ReadLine("NRP yang akan lewat, pisahkan spasi" +
-                                 (last.nrps.empty() ? std::string() : " [Enter = " + last.nrps + "]") +
-                                 " (- = tidak ada yang terdaftar): ");
-            if (info.nrps.empty())
-                info.nrps = last.nrps;
-            if (info.nrps == "-")
-                info.nrps.clear();
-            info.notes = ReadLine("Catatan (opsional): ");
             info.file = folder / (Common::SafeName(info.scenario) + "_" + Common::FileStamp() + ".nv12");
 
             const auto free = FreeBytes(folder);
@@ -217,8 +209,7 @@ namespace FaceRuntime::App
 
             ReadLine("Enter untuk MULAI merekam: ");
             RecordOnce(camera, config, info);
-            WriteSidecar(info, config);
-            AppendIndex(info);
+            WriteSidecar(info, config); // langsung: rekaman sudah punya catatan walau program ditutup di pertanyaan berikut
 
             std::cout << "  Selesai: " << info.file.filename().string() << "\n"
                       << "  " << info.frames << " frame, " << Common::Fixed(info.seconds, 1) << " s ("
@@ -229,6 +220,19 @@ namespace FaceRuntime::App
                 std::cout << "  [!] Lebih dari 1% frame terbuang: disk terlalu lambat? Tutup program lain, "
                              "atau rekam ke SSD.\n";
             }
+
+            // NRP dan catatan ditanya SESUDAH merekam: yang dicatat adalah orang yang benar-benar lewat,
+            // bukan rencana sebelum merekam (rencana sering berubah: ada yang batal masuk, ada yang menyusul).
+            info.nrps = ReadLine("NRP yang BENAR-BENAR lewat, pisahkan spasi" +
+                                 (last.nrps.empty() ? std::string() : " [Enter = " + last.nrps + "]") +
+                                 " (- = tidak ada yang terdaftar): ");
+            if (info.nrps.empty())
+                info.nrps = last.nrps;
+            if (info.nrps == "-")
+                info.nrps.clear();
+            info.notes = ReadLine("Catatan (opsional: yang batal masuk, jenis spoof, pencahayaan): ");
+            WriteSidecar(info, config); // tulis ulang, sekarang dengan NRP dan catatan
+            AppendIndex(info);
             last = info;
         }
         camera.stop();
