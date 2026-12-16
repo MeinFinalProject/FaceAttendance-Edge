@@ -64,6 +64,7 @@ add_library(face_core STATIC
 
     # storage: data lokal (sekarang folder daftar wajah; bagian 2: SQLite + outbox)
     src/storage/enrollment_store.cpp
+    src/storage/local_store.cpp
 )
 
 target_compile_features(face_core PUBLIC cxx_std_20)
@@ -76,6 +77,7 @@ target_link_libraries(face_core PUBLIC
     ole32
     oleaut32
     windowscodecs   # WIC: simpan PNG/JPEG
+    winsqlite3      # SQLite bawaan Windows
 )
 
 add_custom_target(preprocess_shaders DEPENDS ${SHADER_HEADERS})
