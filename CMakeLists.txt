@@ -33,11 +33,13 @@ endfunction()
 add_hlsl_header(warp_tensorize)
 
 # ---------------------------------------------------------------------------
-# 2) face_core: semua kode kecuali main (urutan mengikuti lapisan: common -> capture -> gpu -> vision -> storage)
+# 2) face_core: semua kode kecuali main (urutan mengikuti lapisan: common -> capture -> gpu -> vision -> storage -> sync -> ui)
 # ---------------------------------------------------------------------------
 add_library(face_core STATIC
     # common: alat bantu umum
     src/common/image_io.cpp
+    src/common/nv12.cpp
+    src/common/sha256.cpp
 
     # capture: mendapatkan frame (kamera live, rekam, replay)
     src/capture/camera.cpp
@@ -55,6 +57,7 @@ add_library(face_core STATIC
     # vision: prapemrosesan, model, tracking, pipeline
     src/vision/preprocess/similarity_transform.cpp
     src/vision/preprocess/warp.cpp
+    src/vision/preprocess/frame_snapshot.cpp
     src/vision/models/onnx_model.cpp
     src/vision/models/scrfd.cpp
     src/vision/models/liveness.cpp
@@ -62,8 +65,20 @@ add_library(face_core STATIC
     src/vision/tracking/byte_tracker.cpp
     src/vision/pipeline.cpp
 
-    # storage: data lokal (sekarang folder daftar wajah; bagian 2: SQLite + outbox)
+    # storage: data lokal (folder daftar wajah; SQLite outbox + galeri)
     src/storage/enrollment_store.cpp
+    src/storage/local_store.cpp
+
+    # sync: agen sinkronisasi dan klien server (bagian 2)
+    src/sync/device_config.cpp
+    src/sync/wire_format.cpp
+    src/sync/server_api.cpp
+    src/sync/device_channel.cpp
+    src/sync/sync_agent.cpp
+
+    # ui: tampilan jendela (Win32 + Direct2D) atau headless; hanya bergantung pada common
+    src/ui/view.cpp
+    src/ui/preview_window.cpp
 )
 
 target_compile_features(face_core PUBLIC cxx_std_20)
@@ -76,6 +91,10 @@ target_link_libraries(face_core PUBLIC
     ole32
     oleaut32
     windowscodecs   # WIC: simpan PNG/JPEG
+    winsqlite3      # SQLite bawaan Windows (outbox dan galeri)
+    bcrypt          # SHA-256 model ArcFace
+    d2d1            # Direct2D: menggambar jendela tampilan
+    dwrite          # DirectWrite: teks di jendela tampilan
 )
 
 add_custom_target(preprocess_shaders DEPENDS ${SHADER_HEADERS})
@@ -112,6 +131,8 @@ add_executable(FaceRuntime
     src/app/enroll_mode.cpp
     src/app/record_mode.cpp
     src/app/run_mode.cpp
+    src/app/upload_mode.cpp
+    src/app/preview.cpp
     src/app/results_csv.cpp
 )
 target_link_libraries(FaceRuntime PRIVATE face_core)

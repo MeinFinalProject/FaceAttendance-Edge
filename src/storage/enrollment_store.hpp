@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "common/image.hpp"
 #include "storage/gallery_store.hpp"
@@ -60,6 +61,10 @@ namespace FaceRuntime::Storage
                               std::string_view modelName);
 
         std::size_t load(ArcFace::Gallery &into) const override;
+
+        // Semua pose satu orang dari embeddings.txt: pasangan (nama pose, embedding). Kosong bila tidak ada.
+        // Dipakai mode unggah untuk mengirim pendaftaran ke server.
+        [[nodiscard]] std::vector<std::pair<std::string, std::vector<float>>> poses(std::string const &nrp) const;
 
         [[nodiscard]] std::filesystem::path const &root() const { return root_; }
 

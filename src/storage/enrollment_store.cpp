@@ -239,4 +239,9 @@ namespace FaceRuntime::Storage
         }
         return people;
     }
+
+    std::vector<std::pair<std::string, std::vector<float>>> EnrollmentStore::poses(std::string const &nrp) const
+    {
+        return ReadEmbeddings(root_ / nrp / kEmbeddingsFile);
+    }
 }
