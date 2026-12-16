@@ -1,5 +1,5 @@
 #pragma once
-// Penyimpanan lokal Edge (Tabel 3.3): satu berkas SQLite data/edge.db berisi tiga tabel.
+// Penyimpanan lokal Edge: satu berkas SQLite data/edge.db berisi tiga tabel.
 //
 //   outbox_presensi  catatan presensi yang menunggu / sudah dikirim ke server
 //   galeri_meta      satu baris: versi galeri dari server, ETag, hash model pembuat embedding
