@@ -104,11 +104,16 @@ namespace FaceRuntime::Pipeline
             result.similarity = verification.similarity;
             result.liveScore = verification.sprt.score();
             result.newlyIdentified = before != Status::Identified && verification.status == Status::Identified;
+            result.newlySpoof = before != Status::Spoof && verification.status == Status::Spoof;
+            // embed()/realProbability() terakhir di observe() barusan adalah milik tracklet ini, jadi crop
+            // yang dibaca balik pasti wajah tracklet ini. Sekali per orang, jadi biayanya kecil.
             if (result.newlyIdentified)
             {
-                // embed() terakhir di observe() barusan adalah milik tracklet ini, jadi crop yang
-                // dibaca balik pasti wajah yang dicocokkan. Sekali per orang, jadi biayanya kecil.
                 result.evidence = arcFace_.inputImage(gpu_);
+            }
+            else if (result.newlySpoof)
+            {
+                result.evidence = liveness_.inputImage(gpu_);
             }
             results.push_back(std::move(result));
         }

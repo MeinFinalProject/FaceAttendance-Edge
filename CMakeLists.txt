@@ -63,7 +63,7 @@ add_library(face_core STATIC
     src/vision/tracking/byte_tracker.cpp
     src/vision/pipeline.cpp
 
-    # storage: data lokal (sekarang folder daftar wajah; bagian 2: SQLite + outbox)
+    # storage: data lokal (folder daftar wajah; SQLite outbox + galeri)
     src/storage/enrollment_store.cpp
     src/storage/local_store.cpp
 
@@ -85,8 +85,8 @@ target_link_libraries(face_core PUBLIC
     ole32
     oleaut32
     windowscodecs   # WIC: simpan PNG/JPEG
-    winsqlite3      # SQLite bawaan Windows
-    bcrypt          # SHA-256 model
+    winsqlite3      # SQLite bawaan Windows (outbox dan galeri)
+    bcrypt          # SHA-256 model ArcFace
 )
 
 add_custom_target(preprocess_shaders DEPENDS ${SHADER_HEADERS})
@@ -123,6 +123,7 @@ add_executable(FaceRuntime
     src/app/enroll_mode.cpp
     src/app/record_mode.cpp
     src/app/run_mode.cpp
+    src/app/upload_mode.cpp
     src/app/results_csv.cpp
 )
 target_link_libraries(FaceRuntime PRIVATE face_core)

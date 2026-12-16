@@ -1,6 +1,6 @@
 #pragma once
 // SELURUH alur satu frame: deteksi (SCRFD) -> tracking (ByteTrack) -> liveness (SPRT) -> identitas (ArcFace).
-// Tiap frame, tiap tracklet: tidak ada gerbang kualitas, tidak ada penundaan, tidak ada percobaan ulang.
+// Satu-satunya gerbang: wajah harus selebar Config::minFaceWidth sebelum liveness dan ArcFace mengamatinya.
 #include <array>
 #include <cstddef>
 #include <filesystem>
@@ -82,7 +82,10 @@ namespace FaceRuntime::Pipeline
         float similarity = -1.0F;     // cosine terbaik pada pencocokan terakhir (-1 = belum pernah)
         float liveScore = 0.0F;       // skor SPRT saat ini
         bool newlyIdentified = false; // true HANYA di frame saat tracklet ini baru menjadi Identified
-        Common::ImageRgb8 evidence;   // crop 112x112 wajah yang dicocokkan; terisi hanya bila newlyIdentified
+        bool newlySpoof = false;      // true HANYA di frame saat liveness memutuskan tracklet ini palsu
+        // Bukti foto, terisi hanya di frame "newly": crop 112x112 masukan ArcFace (Identified) atau
+        // crop 80x80 masukan liveness (Spoof; wajah palsu tidak pernah sampai ke ArcFace).
+        Common::ImageRgb8 evidence;
     };
 
     // Hasil satu pengambilan pose saat daftar wajah.

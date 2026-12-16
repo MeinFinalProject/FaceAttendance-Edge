@@ -6,6 +6,7 @@
 //   FaceRuntime.exe galeri                 lihat siapa saja yang terdaftar
 //   FaceRuntime.exe live [detik=0]         pipeline penuh dari kamera (0 = sampai tekan q)
 //   FaceRuntime.exe replay <file|folder>   pipeline penuh dari rekaman .nv12
+//   FaceRuntime.exe unggah                 kirim pendaftaran di data/enroll ke server
 #include <exception>
 #include <iostream>
 #include <string>
@@ -26,7 +27,8 @@ namespace
                      "  FaceRuntime.exe rekam                  rekam video uji .nv12\n"
                      "  FaceRuntime.exe galeri                 lihat yang sudah terdaftar\n"
                      "  FaceRuntime.exe live [detik=0]         pipeline dari kamera (0 = sampai tekan q)\n"
-                     "  FaceRuntime.exe replay <file|folder>   pipeline dari rekaman .nv12\n";
+                     "  FaceRuntime.exe replay <file|folder>   pipeline dari rekaman .nv12\n"
+                     "  FaceRuntime.exe unggah                 kirim pendaftaran ke server\n";
     }
 
     // Jalankan satu mode dan tangkap errornya, supaya menu tetap hidup walau satu mode gagal.
@@ -61,6 +63,7 @@ namespace
                       << "  3. Lihat galeri\n"
                       << "  4. Live (uji cepat dari kamera)\n"
                       << "  5. Replay semua rekaman\n"
+                      << "  6. Unggah pendaftaran ke server\n"
                       << "  0. Keluar\n";
             const std::string choice = App::ReadLine("Pilih: ");
             if (choice == "1")
@@ -75,6 +78,8 @@ namespace
             else if (choice == "5")
                 Guarded([]
                         { App::RunReplay(App::RecordingDirectory()); });
+            else if (choice == "6")
+                Guarded(App::RunUpload);
             else if (choice == "0")
                 return;
         }
@@ -97,6 +102,8 @@ int main(int argc, char **argv)
     if (mode == "live")
         return Guarded([&]
                        { App::RunLive(argc > 2 ? std::stoi(argv[2]) : 0); });
+    if (mode == "unggah")
+        return Guarded(App::RunUpload);
     if (mode == "replay" && argc > 2)
         return Guarded([&]
                        { App::RunReplay(argv[2]); });

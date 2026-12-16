@@ -2,7 +2,11 @@
 // Keduanya menulis ke data/results/:
 //   <nama>_<waktu>.csv          hasil per frame per tracklet (untuk metrik pengujian)
 //   <nama>_<waktu>_bukti/       crop 112x112 JPEG tiap kali ada orang baru Identified
-//                               (bentuk bukti foto yang nanti dikirim ke backend di bagian 2)
+//
+// Bagian 2 (OnlineSession): mode live juga menulis catatan presensi ke outbox SQLite (data/edge.db)
+// dan menjalankan agen sinkronisasi bila data/device.json ada. Replay TIDAK melakukannya, kecuali
+// diminta dengan FACE_REPLAY_OUTBOX=1 (khusus uji sinkronisasi: rekaman dipakai sebagai pembangkit
+// catatan yang bisa diulang).
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -12,16 +16,22 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 #include "app/console.hpp"
 #include "app/modes.hpp"
 #include "app/results_csv.hpp"
 #include "capture/camera_source.hpp"
 #include "capture/raw_video.hpp"
+#include "common/clock.hpp"
 #include "common/image_io.hpp"
 #include "common/text.hpp"
+#include "common/uuid.hpp"
 #include "gpu/gpu_context.hpp"
 #include "storage/enrollment_store.hpp"
+#include "storage/local_store.hpp"
+#include "sync/device_config.hpp"
+#include "sync/sync_agent.hpp"
 #include "vision/pipeline.hpp"
 
 namespace FaceRuntime::App
@@ -32,6 +42,7 @@ namespace FaceRuntime::App
         //   FACE_MIN_FACE_WIDTH  -> Config::minFaceWidth      (piksel, default 80)
         //   FACE_TAU             -> Config::acceptSimilarity  (default 0.40)
         //   FACE_RESULT_TAG      -> ditaruh di nama file hasil, misalnya "w60"
+        //   FACE_REPLAY_OUTBOX=1 -> replay ikut menulis outbox dan menjalankan agen (uji sinkronisasi)
         std::string Env(char const *name)
         {
             char *value = nullptr;
@@ -63,25 +74,103 @@ namespace FaceRuntime::App
             return tag == "tanpa-nama" ? std::string() : tag + "_";
         }
 
-        // Muat galeri dari data/enroll ke pipeline.
-        void LoadGallery(Pipeline::FacePipeline &pipeline)
+        // Muat galeri ke pipeline. Sumbernya:
+        //   - galeri dari server (tabel galeri_entry) bila Edge ini pernah mengunduhnya;
+        //   - selain itu folder data/enroll hasil mode daftar di laptop ini (cara kerja bagian 1).
+        // `store` null = selalu dari data/enroll (replay biasa: hasil evaluasi tidak ikut berubah
+        // walau galeri server berubah).
+        void LoadGallery(Pipeline::FacePipeline &pipeline, Storage::LocalStore const *store)
         {
-            Storage::EnrollmentStore store(EnrollDirectory());
             ArcFace::Gallery gallery;
-            const std::size_t people = store.load(gallery);
+            std::size_t people = 0;
+            if (store != nullptr && store->galleryMeta())
+            {
+                people = store->load(gallery);
+                std::cout << "Galeri: " << people << " orang dari server (versi " << store->galleryMeta()->version << ")\n";
+            }
+            else
+            {
+                Storage::EnrollmentStore enroll(EnrollDirectory());
+                people = enroll.load(gallery);
+                std::cout << "Galeri: " << people << " orang dari " << enroll.root().string() << "\n";
+            }
             pipeline.replaceGallery(std::move(gallery));
-            std::cout << "Galeri: " << people << " orang dari " << store.root().string() << "\n";
             if (people == 0)
             {
                 std::cout << "[!] Galeri kosong: semua wajah akan berhenti di status Live (tidak dikenali).\n";
             }
         }
 
+        // Bagian 2 untuk satu sesi pipeline: outbox lokal + agen sinkronisasi.
+        // Urutan anggota penting: agent dihancurkan lebih dulu (anggota terakhir), baru store.
+        struct OnlineSession
+        {
+            Storage::LocalStore store;               // koneksi milik thread pipeline: hanya menulis outbox
+            std::unique_ptr<Sync::SyncAgent> agent; // null = offline (data/device.json tidak ada)
+
+            explicit OnlineSession(Pipeline::FacePipeline &pipeline)
+                : store(EdgeDatabasePath())
+            {
+                LoadGallery(pipeline, &store);
+                if (auto device = Sync::LoadDeviceConfig(DeviceConfigPath()))
+                {
+                    // Galeri baru dari server -> pipeline. Dipanggil dari thread agen; replaceGallery aman
+                    // untuk itu dan baru menukar galeri di awal frame berikutnya.
+                    agent = std::make_unique<Sync::SyncAgent>(
+                        *device, EdgeDatabasePath(), ModelDirectory() / Pipeline::kArcFaceModel,
+                        [&pipeline](ArcFace::Gallery gallery)
+                        { pipeline.replaceGallery(std::move(gallery)); });
+                }
+                else
+                {
+                    std::cout << "Offline: " << DeviceConfigPath().string()
+                              << " tidak ada. Catatan presensi tetap disimpan di outbox lokal.\n";
+                }
+            }
+
+            // Akhir sesi: beri agen paling lama 5 detik untuk mengirim catatan terakhir, lalu cetak isi
+            // outbox. Yang masih pending tetap aman di disk dan dikirim begitu live dibuka lagi.
+            ~OnlineSession()
+            {
+                for (int i = 0; agent && store.counts().pending > 0 && i < 50; ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                const auto counts = store.counts();
+                std::cout << "Outbox: " << counts.pending << " pending, " << counts.sent << " terkirim, "
+                          << counts.rejected << " ditolak\n";
+            }
+
+            void onFrame()
+            {
+                if (agent)
+                    agent->noteFrame();
+            }
+
+            // Satu tracklet baru Identified = satu catatan presensi; baru Spoof = satu catatan peringatan
+            // (tanpa NRP). Ditulis SEBELUM frame berikutnya diproses, jadi catatan sudah aman di disk
+            // walau aplikasi tertutup sesaat kemudian.
+            void record(Pipeline::FaceResult const &result)
+            {
+                Storage::AttendanceEvent event;
+                event.eventId = Common::NewUuidV7();
+                event.kind = result.newlySpoof ? "spoof" : "identified";
+                event.nrp = result.newlySpoof ? "" : result.nrp;
+                event.occurredAt = Common::UtcNowIso();
+                event.similarity = result.similarity;
+                event.liveScore = result.liveScore;
+                event.trackletId = result.trackletId;
+                const auto meta = store.galleryMeta();
+                event.galleryVersion = meta ? meta->version : "local"; // "local" = galeri dari data/enroll
+                event.evidenceJpeg = Common::EncodeJpeg(result.evidence);
+                store.enqueue(event);
+            }
+        };
+
         // Jalankan pipeline sampai sumber habis, waktu habis (maxSeconds <= 0 = tanpa batas), atau tombol q.
         void RunPipeline(Capture::FrameSource &source,
                          Pipeline::FacePipeline &pipeline,
                          std::filesystem::path const &outputStem, // tanpa ekstensi
-                         int maxSeconds)
+                         int maxSeconds,
+                         OnlineSession *online) // null = tanpa outbox dan agen
         {
             ResultsCsv csv(outputStem.string() + ".csv");
             const std::filesystem::path evidenceDir = outputStem.string() + "_bukti";
@@ -110,14 +199,23 @@ namespace FaceRuntime::App
                 const auto frameIndex = static_cast<std::int64_t>(processMs.size());
                 csv.write(frameIndex, ms, results);
                 processMs.push_back(ms);
+                if (online != nullptr)
+                {
+                    online->onFrame();
+                }
 
                 for (auto const &r : results)
                 {
-                    if (r.newlyIdentified && !r.evidence.empty())
+                    const bool newlyDecided = r.newlyIdentified || r.newlySpoof;
+                    if (newlyDecided && online != nullptr)
+                    {
+                        online->record(r); // bagian 2: catatan presensi / peringatan spoof ke outbox
+                    }
+                    if (newlyDecided && !r.evidence.empty())
                     {
                         std::filesystem::create_directories(evidenceDir);
                         Common::SaveJpeg(evidenceDir / (std::to_string(frameIndex) + "_t" + std::to_string(r.trackletId) +
-                                                        "_" + r.nrp + ".jpg"),
+                                                        "_" + (r.newlySpoof ? std::string("spoof") : r.nrp) + ".jpg"),
                                          r.evidence);
                     }
 
@@ -166,10 +264,20 @@ namespace FaceRuntime::App
             Capture::RawVideoSource source(gpu, video);
             std::cout << "\n=== Replay " << video.filename().string() << " (" << source.frameCount() << " frame)\n";
             Pipeline::FacePipeline pipeline(gpu, source.size(), ModelDirectory(), ConfigFromEnvironment());
-            LoadGallery(pipeline);
+            std::unique_ptr<OnlineSession> online;
+            if (Env("FACE_REPLAY_OUTBOX") == "1")
+            {
+                std::cout << "FACE_REPLAY_OUTBOX=1: catatan replay ditulis ke outbox (uji sinkronisasi).\n";
+                online = std::make_unique<OnlineSession>(pipeline);
+            }
+            else
+            {
+                LoadGallery(pipeline, nullptr);
+            }
             std::filesystem::create_directories(ResultDirectory());
             RunPipeline(source, pipeline,
-                        ResultDirectory() / (video.stem().string() + "_hasil_" + ResultTag() + Common::FileStamp()), 0);
+                        ResultDirectory() / (video.stem().string() + "_hasil_" + ResultTag() + Common::FileStamp()), 0,
+                        online.get());
         }
     }
 
@@ -189,11 +297,11 @@ namespace FaceRuntime::App
         Gpu::GpuContext gpu;
         Capture::CameraSource camera(gpu, CameraConfig{});
         Pipeline::FacePipeline pipeline(gpu, camera.size(), ModelDirectory(), ConfigFromEnvironment());
-        LoadGallery(pipeline);
+        OnlineSession online(pipeline); // galeri, outbox, dan agen sinkronisasi
         std::filesystem::create_directories(ResultDirectory());
         std::cout << "LIVE " << (seconds > 0 ? std::to_string(seconds) + " detik" : std::string("tanpa batas"))
                   << ". Tekan q untuk berhenti.\n";
-        RunPipeline(camera, pipeline, ResultDirectory() / ("live_" + Common::FileStamp()), seconds);
+        RunPipeline(camera, pipeline, ResultDirectory() / ("live_" + Common::FileStamp()), seconds, &online);
     }
 
     void RunReplay(std::filesystem::path const &path)
