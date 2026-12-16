@@ -51,6 +51,11 @@ namespace FaceRuntime::Capture
         {
             return bytes;
         }
+        // Frame terakhir yang ditulis (NV12 rapat, sama dengan isi file). Untuk tampilan jendela mode rekam.
+        [[nodiscard]] std::vector<std::uint8_t> const &lastFrame() const
+        {
+            return pixels;
+        }
 
     private:
         std::uint32_t width;

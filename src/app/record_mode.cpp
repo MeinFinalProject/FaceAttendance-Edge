@@ -3,14 +3,19 @@
 //   <skenario>_<waktu>.nv12   video mentah (lihat capture/raw_video.hpp untuk formatnya)
 //   <skenario>_<waktu>.json   catatan: skenario, NRP yang ada di video, jumlah frame, frame terbuang, dll.
 //   index.csv                 satu baris per rekaman (daftar semua rekaman, mudah dibuka di Excel)
+//
+// Tampilan jendela memperlihatkan gambar yang sedang direkam (diperkecil di CPU dari frame yang sama
+// yang ditulis ke disk), supaya posisi kamera dan orang yang lewat bisa dicek tanpa membuka file.
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include "app/app_config.hpp"
 #include "app/console.hpp"
 #include "app/modes.hpp"
+#include "app/preview.hpp"
 #include "capture/camera.hpp"
 #include "capture/raw_video.hpp"
 #include "common/text.hpp"
@@ -19,9 +24,9 @@ namespace FaceRuntime::App
 {
     namespace
     {
-        constexpr std::uint64_t kGiB = 1024ull * 1024 * 1024;
-        constexpr std::uint64_t kWarnFreeBytes = 5 * kGiB; // di bawah ini: peringatan sebelum mulai
-        constexpr std::uint64_t kStopFreeBytes = 1 * kGiB; // di bawah ini: rekaman dihentikan otomatis
+        using Settings::Record::GiB;
+        using Settings::Record::StopFreeBytes;
+        using Settings::Record::WarnFreeBytes;
 
         struct RecordingInfo
         {
@@ -43,7 +48,7 @@ namespace FaceRuntime::App
 
         std::string Gb(std::uint64_t bytes)
         {
-            return Common::Fixed(static_cast<double>(bytes) / static_cast<double>(kGiB), 1) + " GB";
+            return Common::Fixed(static_cast<double>(bytes) / static_cast<double>(GiB), 1) + " GB";
         }
 
         // Teks di dalam tanda kutip CSV: tanda kutip digandakan.
@@ -94,7 +99,7 @@ namespace FaceRuntime::App
         }
 
         // Satu rekaman: dari Enter sampai Enter/q (atau disk hampir penuh / kamera berhenti).
-        void RecordOnce(Camera &camera, CameraConfig const &config, RecordingInfo &info)
+        void RecordOnce(Camera &camera, CameraConfig const &config, RecordingInfo &info, Preview &preview)
         {
             using namespace std::chrono;
             using namespace std::chrono_literals;
@@ -104,13 +109,14 @@ namespace FaceRuntime::App
             info.startedAt = Common::IsoLocalTime();
             info.stopReason = "dihentikan operator";
 
-            std::cout << "  MEREKAM ... tekan Enter atau q untuk berhenti.\n";
+            std::cout << "  MEREKAM ... tekan Enter atau q untuk berhenti (atau tutup jendela).\n";
             const auto start = steady_clock::now();
             auto lastReport = start;
             while (true)
             {
                 char key = 0;
-                if (KeyPressed(key) && (key == '\r' || key == '\n' || key == 'q' || key == 'Q'))
+                if ((KeyPressed(preview.view(), key) && (key == '\r' || key == '\n' || key == 'q' || key == 'Q')) ||
+                    preview.view().closedByUser())
                 {
                     break;
                 }
@@ -133,6 +139,16 @@ namespace FaceRuntime::App
                 }
                 frame.Close(); // kembalikan buffer ke kamera secepatnya
 
+                if (preview.due())
+                {
+                    Ui::Scene scene = preview.fromNv12(writer.lastFrame());
+                    scene.title = "REKAM " + info.scenario + "  |  " +
+                                  Common::Fixed(duration<double>(steady_clock::now() - start).count(), 0) + " s  |  " +
+                                  std::to_string(writer.framesWritten()) + " frame  |  " + Gb(writer.bytesWritten()) +
+                                  "  |  Enter/q = berhenti";
+                    preview.show(std::move(scene));
+                }
+
                 const auto now = steady_clock::now();
                 if (now - lastReport >= 1s)
                 {
@@ -141,10 +157,10 @@ namespace FaceRuntime::App
                     std::cout << "\r  " << Common::Fixed(elapsed, 0) << " s   " << writer.framesWritten() << " frame   "
                               << Gb(writer.bytesWritten()) << "   terbuang " << camera.droppedCount() - droppedBefore
                               << "      " << std::flush;
-                    if (FreeBytes(info.file.parent_path()) < kStopFreeBytes)
+                    if (FreeBytes(info.file.parent_path()) < StopFreeBytes)
                     {
                         info.stopReason = "disk hampir penuh";
-                        std::cout << "\n  [!] Sisa disk di bawah " << Gb(kStopFreeBytes) << ". Rekaman dihentikan.\n";
+                        std::cout << "\n  [!] Sisa disk di bawah " << Gb(StopFreeBytes) << ". Rekaman dihentikan.\n";
                         break;
                     }
                 }
@@ -157,7 +173,7 @@ namespace FaceRuntime::App
         }
     }
 
-    void RunRecord()
+    void RunRecord(RunOptions const &options)
     {
         const auto folder = RecordingDirectory();
         std::filesystem::create_directories(folder);
@@ -170,6 +186,8 @@ namespace FaceRuntime::App
                   << "Membuka kamera...\n";
         Camera camera(config);
         camera.start(); // dibuka sekali; selama menunggu input, frame lama otomatis dibuang (latest-wins)
+        const auto view = Ui::CreateView(options.view, "FaceRuntime - Rekam");
+        Preview preview(*view, nullptr, {config.width, config.height}); // frame rekam sudah di CPU: tanpa GPU
 
         RecordingInfo last;
         while (true)
@@ -196,19 +214,19 @@ namespace FaceRuntime::App
             info.file = folder / (Common::SafeName(info.scenario) + "_" + Common::FileStamp() + ".nv12");
 
             const auto free = FreeBytes(folder);
-            if (free < kStopFreeBytes)
+            if (free < StopFreeBytes)
             {
                 std::cout << "  [!] Sisa disk " << Gb(free) << ". Kosongkan disk dulu.\n";
                 continue;
             }
-            if (free < kWarnFreeBytes)
+            if (free < WarnFreeBytes)
             {
                 std::cout << "  [!] Sisa disk tinggal " << Gb(free) << " (~" << free / (2500ull * 1024 * 1024)
                           << " menit rekaman).\n";
             }
 
             ReadLine("Enter untuk MULAI merekam: ");
-            RecordOnce(camera, config, info);
+            RecordOnce(camera, config, info, preview);
             WriteSidecar(info, config); // langsung: rekaman sudah punya catatan walau program ditutup di pertanyaan berikut
 
             std::cout << "  Selesai: " << info.file.filename().string() << "\n"

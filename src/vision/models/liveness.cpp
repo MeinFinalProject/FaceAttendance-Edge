@@ -60,4 +60,9 @@ namespace FaceRuntime::Liveness
         }
         return ProbabilityFromOutput(outputs[0].data);
     }
+
+    Common::ImageRgb8 Classifier::inputImage(Gpu::GpuContext &gpu) const
+    {
+        return preprocessor.readbackImage(gpu);
+    }
 }

@@ -1,6 +1,6 @@
 #pragma once
 // SELURUH alur satu frame: deteksi (SCRFD) -> tracking (ByteTrack) -> liveness (SPRT) -> identitas (ArcFace).
-// Tiap frame, tiap tracklet: tidak ada gerbang kualitas, tidak ada penundaan, tidak ada percobaan ulang.
+// Satu-satunya gerbang: wajah harus selebar Config::minFaceWidth sebelum liveness dan ArcFace mengamatinya.
 #include <array>
 #include <cstddef>
 #include <filesystem>
@@ -71,6 +71,10 @@ namespace FaceRuntime::Pipeline
         // Wajah yang lebih kecil tetap Pending dan tetap dilacak sampai mendekat. 0 = tanpa batas.
         // 80 px dipilih dari replay tiga rekaman uji (data/analysis/ANALISIS_UJI_20261209.md).
         float minFaceWidth = 80.0F;
+
+        // Mode daftar: hanya wajah dengan skor deteksi setinggi ini yang dihitung. SCRFD sengaja dijalankan
+        // dengan ambang rendah (0,10) demi ByteTrack; untuk daftar, deteksi palsu tidak boleh terpilih.
+        float enrollMinScore = 0.50F;
     };
 
     struct FaceResult
@@ -82,7 +86,10 @@ namespace FaceRuntime::Pipeline
         float similarity = -1.0F;     // cosine terbaik pada pencocokan terakhir (-1 = belum pernah)
         float liveScore = 0.0F;       // skor SPRT saat ini
         bool newlyIdentified = false; // true HANYA di frame saat tracklet ini baru menjadi Identified
-        Common::ImageRgb8 evidence;   // crop 112x112 wajah yang dicocokkan; terisi hanya bila newlyIdentified
+        bool newlySpoof = false;      // true HANYA di frame saat liveness memutuskan tracklet ini palsu
+        // Bukti foto, terisi hanya di frame "newly": crop 112x112 masukan ArcFace (Identified) atau
+        // crop 80x80 masukan liveness (Spoof; wajah palsu tidak pernah sampai ke ArcFace).
+        Common::ImageRgb8 evidence;
     };
 
     // Hasil satu pengambilan pose saat daftar wajah.
@@ -108,6 +115,10 @@ namespace FaceRuntime::Pipeline
         // Satu frame dari awal sampai akhir. Tidak menyentuh kamera: frame datang dari FrameSource mana pun.
         [[nodiscard]] std::vector<FaceResult> process(Capture::Frame const &frame);
 
+        // Mode daftar (tampilan): wajah dengan skor >= enrollMinScore, yang TERBESAR lebih dulu. Hanya SCRFD,
+        // tanpa ArcFace dan tanpa baca-balik, jadi cukup ringan untuk dipanggil setiap frame.
+        [[nodiscard]] std::vector<Common::FaceDetection> detectForEnrollment(Capture::Frame const &frame);
+
         // Mode daftar: ambil wajah TERBESAR di frame, hitung embedding-nya, dan kembalikan bersama
         // crop dan frame utuhnya. Tidak menambah apa pun ke galeri (itu tugas pemanggil + storage/).
         // std::nullopt bila tidak ada wajah.
@@ -120,6 +131,11 @@ namespace FaceRuntime::Pipeline
         [[nodiscard]] std::size_t gallerySize() const
         {
             return gallery_.size();
+        }
+
+        [[nodiscard]] Config const &config() const
+        {
+            return config_;
         }
 
     private:

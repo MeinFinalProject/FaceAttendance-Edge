@@ -1,4 +1,5 @@
 #include "pipeline.hpp"
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
@@ -104,11 +105,16 @@ namespace FaceRuntime::Pipeline
             result.similarity = verification.similarity;
             result.liveScore = verification.sprt.score();
             result.newlyIdentified = before != Status::Identified && verification.status == Status::Identified;
+            result.newlySpoof = before != Status::Spoof && verification.status == Status::Spoof;
+            // embed()/realProbability() terakhir di observe() barusan adalah milik tracklet ini, jadi crop
+            // yang dibaca balik pasti wajah tracklet ini. Sekali per orang, jadi biayanya kecil.
             if (result.newlyIdentified)
             {
-                // embed() terakhir di observe() barusan adalah milik tracklet ini, jadi crop yang
-                // dibaca balik pasti wajah yang dicocokkan. Sekali per orang, jadi biayanya kecil.
                 result.evidence = arcFace_.inputImage(gpu_);
+            }
+            else if (result.newlySpoof)
+            {
+                result.evidence = liveness_.inputImage(gpu_);
             }
             results.push_back(std::move(result));
         }
@@ -151,29 +157,26 @@ namespace FaceRuntime::Pipeline
         }
     }
 
-    std::optional<EnrollCapture> FacePipeline::captureForEnrollment(Capture::Frame const &frame)
+    std::vector<Common::FaceDetection> FacePipeline::detectForEnrollment(Capture::Frame const &frame)
     {
-        auto const detections = detector_.detect(frame.nv12());
-
-        // SCRFD sengaja dijalankan dengan ambang rendah (0.1) demi ByteTrack. Untuk daftar, hanya wajah
-        // yang yakin (skor >= 0.5) yang dihitung, supaya deteksi palsu tidak pernah terpilih.
-        constexpr float kEnrollMinScore = 0.5F;
-
-        // Wajah TERBESAR = orang yang paling dekat ke kamera = orang yang sedang didaftarkan.
-        Common::FaceDetection const *largest = nullptr;
-        std::size_t confidentFaces = 0;
-        for (auto const &detection : detections)
+        std::vector<Common::FaceDetection> faces;
+        for (auto const &detection : detector_.detect(frame.nv12()))
         {
-            if (detection.score < kEnrollMinScore)
+            if (detection.score >= config_.enrollMinScore)
             {
-                continue;
-            }
-            ++confidentFaces;
-            if (largest == nullptr || detection.box.area() > largest->box.area())
-            {
-                largest = &detection;
+                faces.push_back(detection);
             }
         }
+        // Wajah TERBESAR = orang yang paling dekat ke kamera = orang yang sedang didaftarkan.
+        std::sort(faces.begin(), faces.end(), [](auto const &a, auto const &b)
+                  { return a.box.area() > b.box.area(); });
+        return faces;
+    }
+
+    std::optional<EnrollCapture> FacePipeline::captureForEnrollment(Capture::Frame const &frame)
+    {
+        const auto faces = detectForEnrollment(frame);
+        Common::FaceDetection const *largest = faces.empty() ? nullptr : &faces.front();
 
         Preprocess::SimilarityTransform2D transform;
         if (largest == nullptr || !TryEstimate(largest->landmarks, ArcFace::kTemplate, transform))
@@ -183,7 +186,7 @@ namespace FaceRuntime::Pipeline
 
         EnrollCapture capture;
         capture.face = *largest;
-        capture.facesInFrame = confidentFaces;
+        capture.facesInFrame = faces.size();
         capture.embedding = arcFace_.embed(frame.nv12(), transform);
         capture.crop = arcFace_.inputImage(gpu_);
 

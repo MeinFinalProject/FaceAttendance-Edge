@@ -112,8 +112,11 @@ namespace FaceRuntime::Liveness
         [[nodiscard]] float realProbability(Gpu::Nv12Frame const &frame,
                                             Preprocess::SimilarityTransform2D const &transform);
 
+        // Crop 80x80 yang terakhir masuk model (dibaca balik dari GPU), untuk bukti foto spoof.
+        [[nodiscard]] Common::ImageRgb8 inputImage(Gpu::GpuContext &gpu) const;
+
     private:
         Preprocess::WarpPreprocessor preprocessor;
         Inference::OnnxModel model;
     };
-}
+}
