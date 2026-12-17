@@ -67,19 +67,14 @@ The executable is written to `build\windows-x64\Release\FaceRuntime.exe`. If CMa
 
 Without this step the edge runs offline: records stay in the local outbox and are sent once a connection is configured.
 
-The device identity lives in `data/device.json` (git-ignored, because the token is a secret). Two ways to create it:
+The device identity lives in `data/device.json` (git-ignored, because the token is a secret). Copy [`device.example.json`](device.example.json) to `data/device.json` and fill in:
 
-- **Development:** run the backend's seed script. It registers a device and writes the file for you:
-  ```powershell
-  # in the FaceAttendance-Backend repository, with the server running
-  .\scripts\seed-dev.ps1 -EdgeData C:\path\to\FaceAttendance-Edge\data
-  ```
-- **Manually:** register a device through the backend admin API, then copy [`device.example.json`](device.example.json) to `data/device.json` and fill in:
+| Key | Value |
+|---|---|
+| `server_url` | backend base address, without a trailing slash |
+| `token` | the device token, shown once when the device is registered on the backend |
 
-  | Key | Value |
-  |---|---|
-  | `server_url` | backend base address, without a trailing slash |
-  | `token` | the device token shown once when the device is registered |
+On a development database, the backend's `seed-dev` command registers a device and prints both values.
 
 ## Usage
 
