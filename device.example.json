@@ -1,0 +1,4 @@
+{
+  "server_url": "http://localhost:5080",
+  "token": "<device token from the backend, 43 characters>"
+}
